@@ -1,31 +1,31 @@
 # ZapPro - SaaS de Autoresposta WhatsApp
 
-Sistema multiusuário para pequenas empresas conectarem seu WhatsApp via QR Code e configurarem respostas automáticas.
+Sistema multiusuário para pequenas empresas conectarem seu WhatsApp via QR Code e configurarem respostas automÃ¡ticas.
 
 ## Tecnologias
 
 - **Backend:** Django 4.2 + SQLite
 - **Frontend:** HTML, CSS, Bootstrap 5, JavaScript
 - **WhatsApp:** Baileys (Node.js)
-- **Autenticação:** Django Authentication
+- **AutenticaÃ§Ã£o:** Django Authentication
 
 ## Estrutura do Projeto
 
 ```
 ZapPro/
-├── accounts/          # Login, cadastro, perfil, senha
-├── dashboard/         # Dashboard principal
-├── whatsapp/          # Conexão WhatsApp e mensagens
-├── subscriptions/     # Planos e assinaturas
-├── autorespostas/     # Respostas automáticas, boas-vindas, horário
-├── reports/           # Relatórios
-├── whatsapp-service/  # Serviço Node.js (Baileys)
-├── sessoes/           # Sessões WhatsApp por usuário
-├── templates/         # Templates HTML
-└── static/            # CSS e JS
+â”œâ”€â”€ accounts/          # Login, cadastro, perfil, senha
+â”œâ”€â”€ dashboard/         # Dashboard principal
+â”œâ”€â”€ whatsapp/          # ConexÃ£o WhatsApp e mensagens
+â”œâ”€â”€ subscriptions/     # Planos e assinaturas
+â”œâ”€â”€ autorespostas/     # Respostas automÃ¡ticas, boas-vindas, horÃ¡rio
+â”œâ”€â”€ reports/           # RelatÃ³rios
+â”œâ”€â”€ whatsapp-service/  # ServiÃ§o Node.js (Baileys)
+â”œâ”€â”€ sessoes/           # SessÃµes WhatsApp por usuário
+â”œâ”€â”€ templates/         # Templates HTML
+â””â”€â”€ static/            # CSS e JS
 ```
 
-## Instalação
+## InstalaÃ§Ã£o
 
 ### 1. Backend Django
 
@@ -35,24 +35,33 @@ python -m venv venv
 venv\Scripts\activate        # Windows
 # source venv/bin/activate   # Linux
 
-# Instalar dependências
+# Instalar dependÃªncias
 pip install -r requirements.txt
+
+# Criar .env e preencher DJANGO_SECRET_KEY/WHATSAPP_SERVICE_SECRET
+copy .env.example .env       # Windows
+# cp .env.example .env       # Linux
+# Para gerar segredos: python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+# Para uso local, ajuste .env: DJANGO_DEBUG=True e
+# DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1
 
 # Migrar banco de dados
 python manage.py migrate
 
-# Criar planos e superusuário
+# Criar planos e um administrador próprio
 python manage.py setup_planos
+python manage.py createsuperuser
 
 # Iniciar servidor
 python manage.py runserver
 ```
 
-### 2. Serviço WhatsApp (Node.js)
+### 2. ServiÃ§o WhatsApp (Node.js)
 
 ```bash
 cd whatsapp-service
 npm install
+# Configure API_SECRET no ambiente, igual a WHATSAPP_SERVICE_SECRET do .env
 npm start
 ```
 
@@ -61,7 +70,7 @@ npm start
 ### 3. Acessar o sistema
 
 - **URL:** http://localhost:8000
-- **Admin:** admin / admin123
+- **Admin:** Crie seu usuário administrador com `python manage.py createsuperuser`.
 
 ## Planos
 
@@ -73,58 +82,80 @@ npm start
 
 ## Funcionalidades
 
-- Login, cadastro, recuperação de senha, perfil
-- Dashboard com métricas em tempo real
-- Conexão WhatsApp via QR Code (sessão isolada por usuário)
-- CRUD de respostas automáticas por palavra-chave
-- Mensagem de boas-vindas configurável
-- Horário de atendimento com mensagem automática
+- Login, cadastro, recuperaÃ§Ã£o de senha, perfil
+- Dashboard com mÃ©tricas em tempo real
+- ConexÃ£o WhatsApp via QR Code (sessÃ£o isolada por usuário)
+- CRUD de respostas automÃ¡ticas por palavra-chave
+- Mensagem de boas-vindas configurÃ¡vel
+- Horário de atendimento com mensagem automÃ¡tica
 - Gerenciamento manual de assinaturas (admin)
-- Relatórios de mensagens e usuários
-- Middleware de verificação de assinatura ativa
+- RelatÃ³rios de mensagens e usuários
+- Middleware de verificaÃ§Ã£o de assinatura ativa
 
-## Sessões WhatsApp
+## SessÃµes WhatsApp
 
-Cada usuário possui sessão isolada:
+Cada usuário possui sessÃ£o isolada:
 
 ```
 sessoes/
-├── usuario_1/
-├── usuario_2/
-└── usuario_3/
+â”œâ”€â”€ usuario_1/
+â”œâ”€â”€ usuario_2/
+â””â”€â”€ usuario_3/
 ```
 
 ## Deploy em VPS Linux
 
+Siga a seção **Configuração segura para VPS** abaixo. Não exponha o Gunicorn
+diretamente à Internet nem publique a porta 3001 do serviço WhatsApp.
+
+## Futuras IntegraÃ§Ãµes
+
+O cÃ³digo estÃ¡ preparado para:
+
+- **Mercado Pago** â€” campos comentados em `subscriptions/models.py`
+- **WhatsApp API Oficial** â€” campos comentados em `whatsapp/models.py`
+
+## SeguranÃ§a
+
+- CSRF protection em todos os formulÃ¡rios
+- Cada usuário acessa apenas seus prÃ³prios dados
+- Middleware de verificaÃ§Ã£o de assinatura
+- API Secret entre Django e serviÃ§o Baileys
+- SessÃµes WhatsApp isoladas por usuário
+
+## Configuração segura para VPS
+
+Configure `.env` com valores aleatórios e únicos para `DJANGO_SECRET_KEY`
+(50 ou mais caracteres), `WHATSAPP_SERVICE_SECRET` e `CAKTO_WEBHOOK_SECRET`
+(pelo menos 32 caracteres). Gere `WHATSAPP_TOKEN_ENCRYPTION_KEY` com
+`python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+e mantenha backup seguro: trocar/perder essa chave impede descriptografar
+tokens Meta armazenados. Use o mesmo valor de `WHATSAPP_SERVICE_SECRET`
+como `API_SECRET` no ambiente do processo Node/PM2. Defina também
+`DJANGO_ALLOWED_HOSTS`, origens HTTPS em `DJANGO_CSRF_TRUSTED_ORIGINS` e SMTP
+para recuperação de senha.
+
 ```bash
-# Instalar dependências do sistema
-sudo apt update
-sudo apt install python3-pip python3-venv nginx nodejs npm
-
-# Configurar Django com Gunicorn
-pip install gunicorn
-gunicorn zappro.wsgi:application --bind 0.0.0.0:8000
-
-# Serviço WhatsApp com PM2
-npm install -g pm2
-cd whatsapp-service && pm2 start server.js --name zappro-whatsapp
+python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"
+python -c "import secrets; print(secrets.token_hex(32))"
+pip install -r requirements.txt
+python manage.py check --deploy
+python manage.py migrate
+python manage.py collectstatic --noinput
+python manage.py setup_planos
+python manage.py createsuperuser
+gunicorn zappro.wsgi:application --bind 127.0.0.1:8000
+cd whatsapp-service
+pm2 start ecosystem.config.cjs
 ```
 
-## Futuras Integrações
+Use Nginx com TLS à frente do Gunicorn e mantenha a porta 3001 acessível
+somente localmente. Permita externamente apenas SSH/HTTP/HTTPS, configure o
+proxy para `X-Forwarded-Proto https` e confie nele somente se for controlado
+por você. Ative HSTS para subdomínios apenas se todos usarem HTTPS; preload
+deve ser uma escolha explícita. Proteja backups do SQLite, `media/` e
+`sessoes/` fora do repositório.
 
-O código está preparado para:
+## LicenÃ§a
 
-- **Mercado Pago** — campos comentados em `subscriptions/models.py`
-- **WhatsApp API Oficial** — campos comentados em `whatsapp/models.py`
-
-## Segurança
-
-- CSRF protection em todos os formulários
-- Cada usuário acessa apenas seus próprios dados
-- Middleware de verificação de assinatura
-- API Secret entre Django e serviço Baileys
-- Sessões WhatsApp isoladas por usuário
-
-## Licença
-
-Projeto privado - ZapPro © 2026
+Projeto privado - ZapPro Â© 2026

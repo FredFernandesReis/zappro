@@ -6,7 +6,29 @@ Preparado para futura integração com Mercado Pago e WhatsApp API Oficial.
 from pathlib import Path
 import os
 
+from django.core.exceptions import ImproperlyConfigured
+from cryptography.fernet import Fernet
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+def _env_bool(name, default=False):
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ImproperlyConfigured(f"{name} must be a boolean value.")
+
+
+def _env_list(name, default=()):
+    value = os.environ.get(name)
+    if value is None:
+        return list(default)
+    return [item.strip() for item in value.split(",") if item.strip()]
 
 
 def _load_dotenv():
@@ -30,37 +52,51 @@ def _load_dotenv():
 
 _load_dotenv()
 
-SECRET_KEY = "django-insecure-217m2hny331p8ynln3c7$hg*eg=24vxwcz%w^&sc_dt(^u5+0s"
+DEBUG = _env_bool("DJANGO_DEBUG", False)
 
-# Produção: DEBUG=False esconde páginas de erro detalhadas do público
-DEBUG = False
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "").strip()
+if not SECRET_KEY:
+    if DEBUG:
+        SECRET_KEY = "local-development-only-not-for-production"
+    else:
+        raise ImproperlyConfigured("Set DJANGO_SECRET_KEY to a strong random value.")
+if not DEBUG and len(SECRET_KEY) < 50:
+    raise ImproperlyConfigured("DJANGO_SECRET_KEY must have at least 50 characters.")
 
-ALLOWED_HOSTS = [
-    "zappro.sbs",
-    "www.zappro.sbs",
-    "2.25.102.23",
-    "localhost",
-    "127.0.0.1",
-    ".ngrok-free.app",
-    ".ngrok-free.dev",
-    ".ngrok.app",
-    ".ngrok.io",
-]
-
-CSRF_TRUSTED_ORIGINS = [
-    "https://zappro.sbs",
-    "https://www.zappro.sbs",
-    "http://zappro.sbs",
-    "http://www.zappro.sbs",
-    # Domínios temporários do ngrok (preenchidos via NGROK_URL)
-]
+ALLOWED_HOSTS = _env_list(
+    "DJANGO_ALLOWED_HOSTS",
+    ("localhost", "127.0.0.1") if DEBUG else (),
+)
+CSRF_TRUSTED_ORIGINS = _env_list("DJANGO_CSRF_TRUSTED_ORIGINS")
 
 _ngrok_url = os.environ.get("NGROK_URL", "").rstrip("/")
 if _ngrok_url:
     CSRF_TRUSTED_ORIGINS.append(_ngrok_url)
     # Também aceita http do mesmo host
-    if _ngrok_url.startswith("https://"):
+    if DEBUG and _ngrok_url.startswith("https://"):
         CSRF_TRUSTED_ORIGINS.append("http://" + _ngrok_url[len("https://"):])
+
+SECURE_SSL_REDIRECT = _env_bool("DJANGO_SECURE_SSL_REDIRECT", not DEBUG)
+SECURE_PROXY_SSL_HEADER = (
+    ("HTTP_X_FORWARDED_PROTO", "https")
+    if _env_bool("DJANGO_TRUST_X_FORWARDED_PROTO", not DEBUG)
+    else None
+)
+SECURE_HSTS_SECONDS = int(
+    os.environ.get("DJANGO_SECURE_HSTS_SECONDS", "31536000" if not DEBUG else "0")
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool(
+    "DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS", False
+)
+SECURE_HSTS_PRELOAD = _env_bool("DJANGO_SECURE_HSTS_PRELOAD", False)
+SESSION_COOKIE_SECURE = _env_bool("DJANGO_SESSION_COOKIE_SECURE", not DEBUG)
+CSRF_COOKIE_SECURE = _env_bool("DJANGO_CSRF_COOKIE_SECURE", not DEBUG)
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SAMESITE = "Lax"
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = "same-origin"
+X_FRAME_OPTIONS = "DENY"
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -133,15 +169,14 @@ USE_TZ = True
 STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
-# WhiteNoise: encontra arquivos mesmo com DEBUG=False (ngrok/VPS)
-WHITENOISE_USE_FINDERS = True
-WHITENOISE_AUTOREFRESH = True
+WHITENOISE_USE_FINDERS = DEBUG
+WHITENOISE_AUTOREFRESH = DEBUG
 STORAGES = {
     "default": {
         "BACKEND": "django.core.files.storage.FileSystemStorage",
     },
     "staticfiles": {
-        "BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage",
+        "BACKEND": "whitenoise.storage.CompressedStaticFilesStorage",
     },
 }
 
@@ -155,14 +190,35 @@ LOGIN_URL = "accounts:login"
 LOGIN_REDIRECT_URL = "dashboard:home"
 LOGOUT_REDIRECT_URL = "dashboard:landing"
 
-# E-mail (desenvolvimento - console)
-EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+# E-mail
+EMAIL_BACKEND = os.environ.get(
+    "DJANGO_EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend"
+    if DEBUG
+    else "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_HOST = os.environ.get("DJANGO_EMAIL_HOST", "")
+EMAIL_PORT = int(os.environ.get("DJANGO_EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.environ.get("DJANGO_EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("DJANGO_EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = _env_bool("DJANGO_EMAIL_USE_TLS", True)
+EMAIL_USE_SSL = _env_bool("DJANGO_EMAIL_USE_SSL", False)
+EMAIL_TIMEOUT = 10
 DEFAULT_FROM_EMAIL = "ZapPro <noreply@zappro.com.br>"
 
 # Serviço WhatsApp (Baileys Node.js)
-# API_SECRET do PM2 (ecosystem.config.cjs) DEVE ser igual a WHATSAPP_SERVICE_SECRET
+# API_SECRET do serviço Node deve ser igual a WHATSAPP_SERVICE_SECRET.
 WHATSAPP_SERVICE_URL = os.environ.get("WHATSAPP_SERVICE_URL", "http://127.0.0.1:3001")
-WHATSAPP_SERVICE_SECRET = os.environ.get("WHATSAPP_SERVICE_SECRET", "um-segredo-forte")
+WHATSAPP_SERVICE_SECRET = os.environ.get("WHATSAPP_SERVICE_SECRET", "").strip()
+if not WHATSAPP_SERVICE_SECRET:
+    if DEBUG:
+        WHATSAPP_SERVICE_SECRET = "local-development-whatsapp-secret"
+    else:
+        raise ImproperlyConfigured(
+            "Set WHATSAPP_SERVICE_SECRET to a random value of at least 32 characters."
+        )
+if not DEBUG and len(WHATSAPP_SERVICE_SECRET) < 32:
+    raise ImproperlyConfigured("WHATSAPP_SERVICE_SECRET must have at least 32 characters.")
 WHATSAPP_SESSIONS_DIR = BASE_DIR / "sessoes"
 
 # Autoresposta — atraso e "digitando..." (fixo, leve, anti-bloqueio)
@@ -192,8 +248,10 @@ CAKTO_CHECKOUT_URL = os.environ.get(
     "CAKTO_CHECKOUT_URL",
     "https://pay.cakto.com.br/h4c46wm_1021071",
 )
-# Secret que VOCÊ define no painel Cakto (Integrações > Webhooks)
-CAKTO_WEBHOOK_SECRET = os.environ.get("CAKTO_WEBHOOK_SECRET", "zappro-cakto-webhook-secreto")
+# Configure the same random secret in the Cakto webhook settings.
+CAKTO_WEBHOOK_SECRET = os.environ.get("CAKTO_WEBHOOK_SECRET", "").strip()
+if CAKTO_WEBHOOK_SECRET and not DEBUG and len(CAKTO_WEBHOOK_SECRET) < 32:
+    raise ImproperlyConfigured("CAKTO_WEBHOOK_SECRET must have at least 32 characters.")
 CAKTO_PLAN_DAYS = int(os.environ.get("CAKTO_PLAN_DAYS", "30"))
 # True = tenta embutir o checkout em iframe na página do ZapPro
 CAKTO_EMBED_IFRAME = os.environ.get("CAKTO_EMBED_IFRAME", "1") not in ("0", "false", "False")
@@ -202,3 +260,26 @@ CAKTO_EMBED_IFRAME = os.environ.get("CAKTO_EMBED_IFRAME", "1") not in ("0", "fal
 GROQ_API_KEY = os.environ.get("GROQ_API_KEY", "")
 GROQ_MODEL = os.environ.get("GROQ_MODEL", "llama-3.3-70b-versatile")
 GROQ_FALLBACK_MODEL = os.environ.get("GROQ_FALLBACK_MODEL", "llama-3.1-8b-instant")
+
+# Criptografia dos tokens individuais da Meta
+WHATSAPP_TOKEN_ENCRYPTION_KEY = os.environ.get(
+    "WHATSAPP_TOKEN_ENCRYPTION_KEY", ""
+)
+if not DEBUG and not WHATSAPP_TOKEN_ENCRYPTION_KEY:
+    raise ImproperlyConfigured(
+        "Set WHATSAPP_TOKEN_ENCRYPTION_KEY to a Fernet key in production."
+    )
+if WHATSAPP_TOKEN_ENCRYPTION_KEY:
+    try:
+        Fernet(WHATSAPP_TOKEN_ENCRYPTION_KEY.encode("ascii"))
+    except (UnicodeEncodeError, ValueError) as exc:
+        raise ImproperlyConfigured(
+            "WHATSAPP_TOKEN_ENCRYPTION_KEY must be a valid Fernet key."
+        ) from exc
+
+# Vers�o da Graph API da Meta (preencher conforme a vers�o vigente)
+META_GRAPH_API_VERSION = os.environ.get("META_GRAPH_API_VERSION", "")
+
+# Webhook oficial WhatsApp Cloud API - Meta
+META_APP_SECRET = os.environ.get("META_APP_SECRET", "")
+META_WEBHOOK_VERIFY_TOKEN = os.environ.get("META_WEBHOOK_VERIFY_TOKEN", "")

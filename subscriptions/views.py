@@ -3,6 +3,7 @@ Views de assinaturas, renovação e webhook Cakto.
 """
 
 import json
+import hmac
 import logging
 
 from django.conf import settings
@@ -124,8 +125,7 @@ def cakto_webhook_view(request):
         elif request.POST:
             payload = request.POST.dict()
     except json.JSONDecodeError:
-        # Alguns webhooks mandam form/json quebrado — ainda registra
-        payload = {"_raw": raw[:4000]}
+        payload = {"_parse_error": "invalid_json"}
 
     if not isinstance(payload, dict):
         payload = {"_payload": payload}
@@ -148,28 +148,26 @@ def cakto_webhook_view(request):
     ).strip()
     expected = str(getattr(settings, "CAKTO_WEBHOOK_SECRET", "") or "").strip()
 
-    # Sempre grava log (ajuda a diagnosticar secret/URL)
+    safe_payload = {
+        key: value
+        for key, value in payload.items()
+        if key not in {"secret", "webhook_secret"}
+    }
     log = CaktoWebhookLog.objects.create(
         event=event,
         payload={
-            **payload,
+            **safe_payload,
             "_meta": {
                 "content_type": request.content_type,
                 "has_secret": bool(secret),
-                "secret_tail": secret[-6:] if secret else "",
-                "expected_tail": expected[-6:] if expected else "",
             },
         },
     )
 
-    if not expected or secret != expected:
+    if not expected or not hmac.compare_digest(secret, expected):
         log.detalhe = "Secret inválido ou ausente"
         log.save(update_fields=["detalhe"])
-        logger.warning(
-            "Webhook Cakto secret inválido (recebido_tail=%s esperado_tail=%s)",
-            secret[-6:] if secret else "-",
-            expected[-6:] if expected else "-",
-        )
+        logger.warning("Webhook Cakto secret inválido ou ausente.")
         return JsonResponse({"ok": False, "error": "Unauthorized"}, status=401)
 
     try:

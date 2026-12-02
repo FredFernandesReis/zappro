@@ -32,3 +32,18 @@ Thumbs.db
 # Env
 .env
 .env.local
+
+# Segredos e configura??es locais
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+# Bancos, backups e logs
+*.sqlite3
+*.sqlite3-journal
+*.log
+*.bak
+# Sess?es e credenciais
+sessions/
+secrets/

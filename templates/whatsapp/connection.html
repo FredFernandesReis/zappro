@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 
 {% block title %}WhatsApp{% endblock %}
 {% block page_title %}Conexão WhatsApp{% endblock %}
@@ -8,7 +8,21 @@
     <div class="col-lg-6">
         <div class="card table-card">
             <div class="card-body p-4 text-center">
-                <!-- Status -->
+
+                <div class="mb-3">
+                    {% if connection.provider == 'meta_cloud_api' %}
+                    <span class="badge bg-primary px-3 py-2">
+                        <i class="bi bi-shield-check"></i>
+                        API Oficial da Meta
+                    </span>
+                    {% else %}
+                    <span class="badge bg-success px-3 py-2">
+                        <i class="bi bi-qr-code"></i>
+                        Conexão por QR Code
+                    </span>
+                    {% endif %}
+                </div>
+
                 <div class="mb-4" id="statusArea">
                     {% if connection.status == 'conectado' %}
                     <i class="bi bi-check-circle-fill text-success" style="font-size:4rem"></i>
@@ -16,10 +30,17 @@
                     {% if connection.numero_telefone %}
                     <p class="text-muted">{{ connection.numero_telefone }}</p>
                     {% endif %}
+
                     {% elif connection.status == 'aguardando_qr' %}
                     <i class="bi bi-qr-code text-warning" style="font-size:4rem"></i>
                     <h4 class="mt-3 status-aguardando_qr">Aguardando QR Code</h4>
                     <p class="text-muted">Escaneie o código abaixo com seu WhatsApp</p>
+
+                    {% elif connection.status == 'conectando' and connection.provider == 'meta_cloud_api' %}
+                    <i class="bi bi-arrow-repeat text-info" style="font-size:4rem"></i>
+                    <h4 class="mt-3">Aguardando confirmação da Meta</h4>
+                    <p class="text-muted">A conexão será confirmada após a integração receber um evento válido.</p>
+
                     {% else %}
                     <i class="bi bi-whatsapp text-muted" style="font-size:4rem"></i>
                     <h4 class="mt-3 status-desconectado">Desconectado</h4>
@@ -27,19 +48,29 @@
                     {% endif %}
                 </div>
 
-                <!-- QR Code -->
-                <div class="qr-container mb-4" id="qrArea" {% if connection.status != 'aguardando_qr' or not connection.qr_code %}style="display:none"{% endif %}>
+                {% if connection.provider == 'meta_cloud_api' %}
+                <div class="alert alert-info text-start">
+                    <strong><i class="bi bi-shield-lock"></i> Conexão oficial</strong>
+                    <p class="mb-0 mt-2 small">
+                        Sua conta utiliza a WhatsApp Cloud API da Meta.
+                        Não é necessário escanear QR Code. As credenciais
+                        são configuradas pelo administrador.
+                    </p>
+                </div>
+                {% else %}
+                <div class="qr-container mb-4" id="qrArea"
+                    {% if connection.status != 'aguardando_qr' or not connection.qr_code %}style="display:none"{% endif %}>
                     {% if connection.qr_code %}
                     <img src="{{ connection.qr_code }}" alt="QR Code WhatsApp" id="qrImage">
                     {% else %}
                     <img src="" alt="QR Code WhatsApp" id="qrImage">
                     {% endif %}
                     <p class="text-muted mt-3 small">
-                        Abra o WhatsApp > Dispositivos conectados > Conectar dispositivo
+                        Abra o WhatsApp &gt; Dispositivos conectados &gt; Conectar dispositivo
                     </p>
                 </div>
+                {% endif %}
 
-                <!-- Botões -->
                 <div class="d-grid gap-2">
                     {% if connection.status == 'conectado' %}
                     <form method="post">
@@ -54,7 +85,12 @@
                         {% csrf_token %}
                         <input type="hidden" name="action" value="connect">
                         <button type="submit" class="btn btn-whatsapp w-100" id="btnConnect">
-                            <i class="bi bi-whatsapp"></i> Conectar WhatsApp
+                            <i class="bi bi-whatsapp"></i>
+                            {% if connection.provider == 'meta_cloud_api' %}
+                            Verificar conexão oficial
+                            {% else %}
+                            Conectar WhatsApp
+                            {% endif %}
                         </button>
                     </form>
                     {% endif %}
@@ -64,7 +100,7 @@
 
         <div class="alert alert-info mt-3">
             <i class="bi bi-info-circle"></i>
-            Cada usuário possui sua própria sessão WhatsApp isolada.
+            Cada usuário possui sua própria conexão WhatsApp.
             Suas respostas automáticas serão ativadas após a conexão.
         </div>
     </div>
@@ -80,26 +116,68 @@ document.addEventListener('DOMContentLoaded', function () {
     const qrImage = document.getElementById('qrImage');
 
     const statusLabels = {
-        'conectado': { icon: 'check-circle-fill', color: 'success', text: 'Conectado' },
-        'desconectado': { icon: 'whatsapp', color: 'muted', text: 'Desconectado' },
-        'aguardando_qr': { icon: 'qr-code', color: 'warning', text: 'Aguardando QR Code' },
-        'conectando': { icon: 'arrow-repeat', color: 'info', text: 'Conectando...' },
+        'conectado': {
+            icon: 'check-circle-fill',
+            color: 'success',
+            text: 'Conectado'
+        },
+        'desconectado': {
+            icon: 'whatsapp',
+            color: 'muted',
+            text: 'Desconectado'
+        },
+        'aguardando_qr': {
+            icon: 'qr-code',
+            color: 'warning',
+            text: 'Aguardando QR Code'
+        },
+        'conectando': {
+            icon: 'arrow-repeat',
+            color: 'info',
+            text: 'Conectando...'
+        }
     };
 
     startWhatsAppPolling(statusUrl, function (data) {
         const info = statusLabels[data.status] || statusLabels['desconectado'];
+        const isMeta = data.provider === 'meta_cloud_api';
 
-        statusArea.innerHTML =
-            '<i class="bi bi-' + info.icon + ' text-' + info.color + '" style="font-size:4rem"></i>' +
-            '<h4 class="mt-3"> ' + info.text + '</h4>' +
-            (data.phone ? '<p class="text-muted">' + data.phone + '</p>' : '');
+        statusArea.innerHTML = '';
 
-        if (data.status === 'aguardando_qr' && data.qr_code) {
-            qrArea.style.display = 'block';
-            qrImage.src = data.qr_code;
-        } else if (data.status === 'conectado') {
-            qrArea.style.display = 'none';
-            location.reload();
+        const icon = document.createElement('i');
+        icon.className = 'bi bi-' + info.icon + ' text-' + info.color;
+        icon.style.fontSize = '4rem';
+        statusArea.appendChild(icon);
+
+        const heading = document.createElement('h4');
+        heading.className = 'mt-3';
+        heading.textContent = data.status === 'conectando' && isMeta
+            ? 'Aguardando confirmação da Meta'
+            : info.text;
+        statusArea.appendChild(heading);
+
+        if (data.phone) {
+            const phone = document.createElement('p');
+            phone.className = 'text-muted';
+            phone.textContent = data.phone;
+            statusArea.appendChild(phone);
+        }
+
+        if (data.status === 'conectando' && isMeta) {
+            const message = document.createElement('p');
+            message.className = 'text-muted small';
+            message.textContent =
+                'A conexão será confirmada quando a Meta enviar um evento válido.';
+            statusArea.appendChild(message);
+        }
+
+        if (qrArea) {
+            if (!isMeta && data.status === 'aguardando_qr' && data.qr_code) {
+                qrArea.style.display = 'block';
+                qrImage.src = data.qr_code;
+            } else {
+                qrArea.style.display = 'none';
+            }
         }
     });
 });

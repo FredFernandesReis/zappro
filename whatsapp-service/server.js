@@ -6,6 +6,7 @@
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
+import { timingSafeEqual } from 'node:crypto';
 import axios from 'axios';
 import QRCode from 'qrcode';
 import pino from 'pino';
@@ -25,7 +26,10 @@ const app = express();
 app.use(express.json());
 
 const PORT = process.env.PORT || 3001;
-const API_SECRET = process.env.API_SECRET || 'um-segredo-forte';
+const API_SECRET = process.env.API_SECRET || '';
+if (API_SECRET.length < 32) {
+    throw new Error('API_SECRET must contain at least 32 characters.');
+}
 const DJANGO_WEBHOOK_URL = process.env.DJANGO_WEBHOOK_URL || 'http://127.0.0.1:8001/whatsapp/webhook/';
 const SESSIONS_DIR = path.join(__dirname, '..', 'sessoes');
 const MAX_RECONNECT_ATTEMPTS = 5;
@@ -82,7 +86,9 @@ if (!fs.existsSync(SESSIONS_DIR)) {
 
 function authMiddleware(req, res, next) {
     const secret = req.headers['x-api-secret'];
-    if (secret !== API_SECRET) {
+    const provided = Buffer.from(typeof secret === 'string' ? secret : '');
+    const expected = Buffer.from(API_SECRET);
+    if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
         return res.status(401).json({ success: false, error: 'Unauthorized' });
     }
     next();

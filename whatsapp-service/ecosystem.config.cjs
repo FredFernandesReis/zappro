@@ -10,9 +10,9 @@ module.exports = {
       watch: false,
       max_memory_restart: "500M",
       env: {
+        NODE_ENV: "production",
         PORT: 3001,
-        API_SECRET: "um-segredo-forte",
-        // VPS: Django ZapPro está em 8001 (8000 é outro projeto)
+        // Set API_SECRET in the environment before starting PM2.
         DJANGO_WEBHOOK_URL: "http://127.0.0.1:8001/whatsapp/webhook/",
       },
     },

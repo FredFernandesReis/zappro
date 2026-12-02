@@ -18,7 +18,7 @@ from subscriptions.models import Plan, Subscription
 
 
 class Command(BaseCommand):
-    help = "Cria plano Mensal R$ 29,90 e superusuário admin"
+    help = "Cria o plano Mensal R$ 29,90"
 
     def handle(self, *args, **options):
         Plan.objects.exclude(slug="basico").update(ativo=False)
@@ -52,23 +52,9 @@ class Command(BaseCommand):
             f"{pendentes} assinatura(s) de clientes marcadas como pendentes (aguardam Cakto)."
         )
 
-        if not User.objects.filter(username="admin").exists():
-            admin = User.objects.create_superuser(
-                username="admin",
-                email="admin@zappro.com.br",
-                password="admin123",
-            )
+        admin = User.objects.filter(username="admin", is_superuser=True).first()
+        if admin:
             UserProfile.objects.get_or_create(user=admin)
-            Subscription.objects.create(
-                user=admin,
-                plan=plan,
-                status="ativo",
-                data_vencimento=hoje + timedelta(days=365),
-            )
-            self.stdout.write(self.style.SUCCESS("Superusuário criado: admin / admin123"))
-        else:
-            self.stdout.write("Superusuário 'admin' já existe.")
-            admin = User.objects.get(username="admin")
             Subscription.objects.update_or_create(
                 user=admin,
                 defaults={
@@ -76,6 +62,10 @@ class Command(BaseCommand):
                     "status": "ativo",
                     "data_vencimento": hoje + timedelta(days=365),
                 },
+            )
+        else:
+            self.stdout.write(
+                "Nenhum superusuário 'admin' encontrado; crie um com createsuperuser."
             )
 
         self.stdout.write(self.style.SUCCESS("Setup concluído!"))

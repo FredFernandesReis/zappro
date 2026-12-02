@@ -8,8 +8,14 @@ echo ========================================
 echo.
 echo Django:   http://localhost:8000
 echo WhatsApp: http://localhost:3001
-echo Admin:    admin / admin123
 echo.
+
+if not defined API_SECRET (
+    echo ERRO: configure API_SECRET no ambiente antes de iniciar os servicos.
+    echo Ele deve ser igual a WHATSAPP_SERVICE_SECRET no arquivo .env.
+    pause
+    exit /b 1
+)
 
 echo Encerrando processos antigos nas portas 8000 e 3001...
 for /f "tokens=5" %%a in ('netstat -aon ^| findstr ":8000" ^| findstr "LISTENING"') do taskkill /F /PID %%a >nul 2>&1

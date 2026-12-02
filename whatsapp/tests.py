@@ -1,3 +1,7 @@
+import hashlib
+import hmac
+import json
+
 from datetime import timedelta
 from decimal import Decimal
 from unittest.mock import patch
@@ -240,3 +244,216 @@ class ConnectionAlertTests(TestCase):
 
         self.assertContains(response, "Seu WhatsApp está desconectado")
         self.assertContains(response, "Reconectar agora")
+
+
+
+@override_settings(
+    META_APP_SECRET="segredo-de-teste",
+    META_WEBHOOK_VERIFY_TOKEN="token-de-teste",
+)
+class MetaWebhookTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(
+            username="meta_cliente",
+            password="teste123",
+        )
+        self.connection = WhatsAppConnection.objects.create(
+            user=self.user,
+            provider="meta_cloud_api",
+            meta_phone_number_id="123456789",
+            status="desconectado",
+        )
+
+    def test_get_verificacao_retorna_challenge_em_texto_puro(self):
+        response = self.client.get(
+            reverse("whatsapp:meta_webhook"),
+            {
+                "hub.mode": "subscribe",
+                "hub.verify_token": "token-de-teste",
+                "hub.challenge": "desafio-123",
+            },
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b"desafio-123")
+        self.assertEqual(response["Content-Type"], "text/plain")
+
+    def test_get_recusa_token_incorreto(self):
+        response = self.client.get(
+            reverse("whatsapp:meta_webhook"),
+            {
+                "hub.mode": "subscribe",
+                "hub.verify_token": "token-incorreto",
+                "hub.challenge": "desafio-123",
+            },
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_post_recusa_assinatura_invalida(self):
+        response = self.client.post(
+            reverse("whatsapp:meta_webhook"),
+            data=b'{"object":"whatsapp_business_account"}',
+            content_type="application/json",
+            HTTP_X_HUB_SIGNATURE_256="sha256=assinatura-invalida",
+        )
+
+        self.assertEqual(response.status_code, 401)
+
+    def test_post_com_assinatura_valida_processa_mensagem(self):
+        payload = {
+            "object": "whatsapp_business_account",
+            "entry": [{
+                "changes": [{
+                    "field": "messages",
+                    "value": {
+                        "metadata": {
+                            "phone_number_id": "123456789",
+                            "display_phone_number": "5531999999999",
+                        },
+                        "contacts": [{
+                            "wa_id": "5531888887777",
+                            "profile": {"name": "Contato Teste"},
+                        }],
+                        "messages": [{
+                            "from": "5531888887777",
+                            "type": "text",
+                            "text": {"body": "Ol?"},
+                        }],
+                    },
+                }],
+            }],
+        }
+
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        signature = "sha256=" + hmac.new(
+            b"segredo-de-teste",
+            body,
+            hashlib.sha256,
+        ).hexdigest()
+
+        with patch("whatsapp.views.MessageHandler") as mock_handler:
+            response = self.client.post(
+                reverse("whatsapp:meta_webhook"),
+                data=body,
+                content_type="application/json",
+                HTTP_X_HUB_SIGNATURE_256=signature,
+            )
+
+        self.assertEqual(response.status_code, 200)
+        mock_handler.assert_called_once_with(self.user)
+        mock_handler.return_value.process_incoming_message.assert_called_once_with(
+            "5531888887777",
+            "Ol?",
+            "Contato Teste",
+        )
+
+        self.connection.refresh_from_db()
+        self.assertEqual(self.connection.status, "conectado")
+
+
+@override_settings(
+    WHATSAPP_TOKEN_ENCRYPTION_KEY="",
+    META_GRAPH_API_VERSION="v23.0",
+)
+class MetaSendMessageTests(TestCase):
+    def setUp(self):
+        from cryptography.fernet import Fernet
+        from django.test import override_settings
+
+        self.key = Fernet.generate_key().decode()
+        self.settings_override = override_settings(
+            WHATSAPP_TOKEN_ENCRYPTION_KEY=self.key,
+            META_GRAPH_API_VERSION="v23.0",
+        )
+        self.settings_override.enable()
+
+        self.addCleanup(self.settings_override.disable)
+
+        self.user = User.objects.create_user(
+            username="meta_envio",
+            password="teste123",
+        )
+        self.connection = WhatsAppConnection.objects.create(
+            user=self.user,
+            provider="meta_cloud_api",
+            meta_phone_number_id="123456789",
+        )
+        self.connection.set_meta_access_token("token-secreto-teste")
+        self.connection.save()
+
+        from .services import WhatsAppService
+        self.service = WhatsAppService()
+
+    def test_token_fica_criptografado_no_banco(self):
+        self.connection.refresh_from_db()
+
+        self.assertNotIn(
+            "token-secreto-teste",
+            self.connection.meta_access_token_encrypted,
+        )
+        self.assertEqual(
+            self.connection.get_meta_access_token(),
+            "token-secreto-teste",
+        )
+
+    @patch("whatsapp.services.requests.post")
+    def test_envia_texto_pela_meta(self, mock_post):
+        mock_post.return_value.status_code = 200
+        mock_post.return_value.json.return_value = {
+            "messages": [{"id": "wamid.teste123"}]
+        }
+
+        result = self.service.send_message(
+            self.user.id,
+            "5531999999999",
+            "Ol?, tudo bem?",
+        )
+
+        self.assertTrue(result["success"])
+        self.assertEqual(result["messageId"], "wamid.teste123")
+        self.assertEqual(result["provider"], "meta_cloud_api")
+
+        args, kwargs = mock_post.call_args
+        self.assertIn(
+            "/v23.0/123456789/messages",
+            args[0],
+        )
+        self.assertEqual(
+            kwargs["headers"]["Authorization"],
+            "Bearer token-secreto-teste",
+        )
+        self.assertEqual(kwargs["json"]["to"], "5531999999999")
+        self.assertEqual(kwargs["json"]["text"]["body"], "Ol?, tudo bem?")
+
+    @patch("whatsapp.services.requests.post")
+    def test_retorna_erro_da_meta(self, mock_post):
+        mock_post.return_value.status_code = 400
+        mock_post.return_value.json.return_value = {
+            "error": {
+                "message": "Invalid parameter",
+                "code": 100,
+            }
+        }
+
+        result = self.service.send_message(
+            self.user.id,
+            "5531999999999",
+            "Teste",
+        )
+
+        self.assertFalse(result["success"])
+        self.assertEqual(result["error"], "Invalid parameter")
+
+    @patch("whatsapp.services.requests.post")
+    def test_audio_nao_e_marcado_como_enviado(self, mock_post):
+        result = self.service.send_message(
+            self.user.id,
+            "5531999999999",
+            "",
+            audio_path="audio-teste.webm",
+        )
+
+        self.assertFalse(result["success"])
+        self.assertIn("meta", result["error"].lower())
+        mock_post.assert_not_called()
